@@ -316,29 +316,21 @@ SamplerFullSolveMultiApp::showStatusMessage(unsigned int i) const
   if (local_row < _rank_config.num_local_sims - 1)
     return;
 
-  // Loop through processors to communicate completeness
-  for (const auto & pid : make_range(n_processors()))
-  {
-    // This is what is being sent to trigger completeness
-    dof_id_type last_row = _rank_config.is_first_local_rank
-                               ? _rank_config.first_local_sim_index + _rank_config.num_local_sims
-                               : 0;
-    // Cannot send/receive to the same processor, so avoid if root
-    if (pid > 0)
-    {
-      // Send data to root
-      if (pid == processor_id())
-        _communicator.send(0, last_row);
-      // Receive data from source
-      else if (processor_id() == 0)
-        _communicator.receive(pid, last_row);
-    }
+  // Determine each processor's local completion marker and gather all markers on all ranks.
+  const dof_id_type local_last_row =
+      _rank_config.is_first_local_rank
+          ? _rank_config.first_local_sim_index + _rank_config.num_local_sims
+          : 0;
+  std::vector<dof_id_type> gathered_last_rows;
+  _communicator.allgather(local_last_row, gathered_last_rows);
 
-    // Output the samples that are complete if it's the main processor for the batch
-    if (last_row)
-      _console << COLOR_CYAN << type() << " [" << name() << "] " << last_row << "/"
-               << _number_of_sampler_rows << " samples complete!" << std::endl;
-  }
+  // Print status only on the root rank to avoid interleaved progress messages for nested
+  // MultiApps and communicator tag collisions from manual point-to-point traffic.
+  if (processor_id() == 0)
+    for (const auto & last_row : gathered_last_rows)
+      if (last_row)
+        _console << COLOR_CYAN << type() << " [" << name() << "] " << last_row << "/"
+                 << _number_of_sampler_rows << " samples complete!" << std::endl;
 }
 
 std::vector<std::shared_ptr<StochasticToolsTransfer>>
